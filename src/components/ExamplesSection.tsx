@@ -21,79 +21,79 @@ export function ExamplesSection({
   onSelectReal,
 }: ExamplesSectionProps) {
   return (
-    <section className="examples-section" aria-label="示例库">
-      <div className="examples-group">
-        <div className="examples-head">
-          <div>
-            <h2 className="examples-title">看看恶意 Skill 都怎么害人</h2>
-            <p className="examples-sub">
-              5 种常见攻击手法，内置无害演示样本（域名与 IP 均为文档保留段），点一下秒出体检结果。
-            </p>
-          </div>
-          <span className="examples-pill-danger">内置样本 · 秒开</span>
+    <>
+      <section className="wrap samples" aria-labelledby="samples-title">
+        <div className="samples-head">
+          <h2 id="samples-title">看看恶意 Skill 都怎么害人</h2>
+          <p>5 种常见攻击手法，内置无害演示样本（域名与 IP 均为文档保留段），点一下就能看它过机。</p>
         </div>
 
-        <div className="sample-grid">
+        <div className="samples-grid">
           {MALICIOUS_SAMPLES.map((sample) => {
             const isActive = activeSampleId === sample.id;
             return (
               <button
                 key={sample.id}
                 type="button"
-                className={`sample-card tone-${sample.expectedTone} ${isActive ? 'active' : ''}`}
+                className="parcel"
+                aria-current={isActive || undefined}
                 disabled={disabled}
                 onClick={() => onSelectMalicious(sample)}
                 data-testid={`sample-${sample.id}`}
               >
-                <div className="sample-card-top">
-                  <span className={`sample-tag ${sample.expectedTone}`}>
-                    {sample.expectedTone === 'high' ? '🔴 ' : '🟡 '}
-                    {sample.tag}
-                  </span>
-                  <span className="sample-cta">{isActive ? '当前查看' : '点此体检 →'}</span>
-                </div>
-                <div className="sample-card-title">{sample.title}</div>
-                <p className="sample-card-desc">{sample.howItHarms}</p>
+                <span className="parcel-film">
+                  <img src={`/img/${sample.id}.avif`} alt="" width={480} height={480} loading="lazy" />
+                  <img
+                    className="parcel-xray"
+                    src={`/img/${sample.id}-xray.avif`}
+                    alt=""
+                    width={480}
+                    height={480}
+                    loading="lazy"
+                  />
+                  <span className="parcel-beam" />
+                </span>
+                <span className="parcel-text">
+                  <span className={`parcel-tag ${sample.expectedTone}`}>{sample.tag}</span>
+                  <span className="parcel-title">{sample.title}</span>
+                  <span className="parcel-desc">{sample.howItHarms}</span>
+                  <span className="parcel-cta">{isActive ? '正在查看' : '查看体检结果'}</span>
+                </span>
               </button>
             );
           })}
         </div>
-      </div>
+      </section>
 
-      <div className="examples-group">
-        <div className="examples-head">
-          <div>
-            <h2 className="examples-title">真实热门 Skill 现场实测</h2>
-            <p className="examples-sub">
-              点击后直接从 GitHub 实时拉取最新源码并在浏览器本地扫描。
-            </p>
-          </div>
-          <span className="examples-pill-live">GitHub 实时拉取</span>
+      <section className="wrap real" aria-labelledby="real-title">
+        <div className="real-head">
+          <h2 id="real-title">真实热门 Skill 现场实测</h2>
+          <p>点击后直接从 GitHub 实时拉取最新源码并在浏览器本地扫描。</p>
         </div>
 
-        <div className="real-grid">
+        <ul className="real-list">
           {REAL_SKILL_EXAMPLES.map((ex) => {
             const isActive = activeRealId === ex.id;
             return (
-              <button
-                key={ex.id}
-                type="button"
-                className={`real-card ${isActive ? 'active' : ''}`}
-                disabled={disabled}
-                onClick={() => onSelectReal(ex)}
-                data-testid={`real-${ex.id}`}
-              >
-                <div className="real-card-top">
+              <li key={ex.id}>
+                <button
+                  type="button"
+                  className="real-row"
+                  aria-current={isActive || undefined}
+                  disabled={disabled}
+                  onClick={() => onSelectReal(ex)}
+                  data-testid={`real-${ex.id}`}
+                >
+                  <span className="real-name">{ex.name}</span>
+                  <span className="real-desc">{ex.desc}</span>
                   <span className="real-org">{ex.org}</span>
-                  <span className="real-cta">{isActive ? '当前' : '实测 →'}</span>
-                </div>
-                <div className="real-name">{ex.name}</div>
-                <div className="real-desc">{ex.desc}</div>
-              </button>
+                  <span className="real-cta">{isActive ? '当前' : '实测'}</span>
+                </button>
+              </li>
             );
           })}
-        </div>
-      </div>
-    </section>
+        </ul>
+      </section>
+    </>
   );
 }

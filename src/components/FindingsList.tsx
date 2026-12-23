@@ -61,10 +61,7 @@ export function FindingsList({ findings, fileContents }: FindingsListProps) {
             const lineNum = startIdx + offset + 1;
             const isHit = f.行 !== null && lineNum === f.行;
             return (
-              <div
-                key={lineNum}
-                className={`code-line ${isHit ? `hit-${sevCls}` : ''}`}
-              >
+              <div key={lineNum} className={isHit ? `code-line hit ${sevCls}` : 'code-line'}>
                 <span className="code-ln">{lineNum}</span>
                 <span className="code-text">{lineText.slice(0, 320)}</span>
               </div>
@@ -76,21 +73,19 @@ export function FindingsList({ findings, fileContents }: FindingsListProps) {
   }
 
   return (
-    <section className="section-card" aria-label="检出明细">
-      <div className="section-head">
-        <h3 className="section-title">检出明细（{findings.length}）</h3>
+    <section className="findings" aria-label="检出明细">
+      <div className="findings-head">
+        <h3>检出明细</h3>
         {findings.length > 0 && (
-          <div className="filter-pills" role="tablist" aria-label="按等级筛选">
+          <div className="filters" role="group" aria-label="按等级筛选">
             {filterButtons.map((btn) => (
               <button
                 key={btn.mode}
                 type="button"
-                role="tab"
-                aria-selected={filter === btn.mode}
-                className={`filter-pill ${filter === btn.mode ? 'active' : ''}`}
+                aria-pressed={filter === btn.mode}
                 onClick={() => setFilter(btn.mode)}
               >
-                {btn.label} {btn.count}
+                {btn.label} <span>{btn.count}</span>
               </button>
             ))}
           </div>
@@ -98,37 +93,36 @@ export function FindingsList({ findings, fileContents }: FindingsListProps) {
       </div>
 
       {visible.length === 0 ? (
-        <div className="empty-findings">
+        <p className="findings-empty">
           {findings.length === 0
             ? '没有命中任何静态规则。建议仍点开「复制给 AI 复查」通读一遍 SKILL.md。'
             : `当前筛选「${filter}」下没有条目。`}
-        </div>
+        </p>
       ) : (
         <ul className="finding-list">
           {visible.map((f, idx) => {
             const key = `${f.等级}|${f.类别}|${f.文件 ?? ''}|${f.行 ?? ''}|${idx}`;
             const isExpanded = expandedKey === key;
-            const hasContext = Boolean(f.文件 && fileContents[f.文件] !== undefined);
             const loc = f.文件 ? (f.行 ? `${f.文件}:${f.行}` : f.文件) : null;
 
             return (
-              <li key={key} className="finding-item">
+              <li key={key} className={`finding ${severityClass(f.等级)}`}>
                 <button
                   type="button"
                   className="finding-trigger"
-                  aria-expanded={isExpanded}
+                  aria-expanded={f.文件 ? isExpanded : undefined}
+                  disabled={!f.文件}
                   onClick={() => setExpandedKey(isExpanded ? null : key)}
                 >
-                  <div className="finding-top">
-                    <span className={`sev-badge ${severityClass(f.等级)}`}>{f.等级}</span>
-                    <span className="cat-tag">{f.类别}</span>
-                    {loc && <span className="loc-tag">{loc}</span>}
-                    {hasContext && (
-                      <span className="expand-hint">{isExpanded ? '收起上下文 ▲' : '看上下文 ▼'}</span>
-                    )}
-                  </div>
-                  <div className="finding-msg">{f.说明}</div>
-                  {f.片段 && <div className="finding-snippet">{f.片段}</div>}
+                  <span className="finding-sev">{f.等级}</span>
+                  <span className="finding-main">
+                    <span className="finding-msg">{f.说明}</span>
+                    <span className="finding-where">
+                      {f.类别}
+                      {loc && <code>{loc}</code>}
+                    </span>
+                    {f.片段 && <code className="finding-snippet">{f.片段}</code>}
+                  </span>
                 </button>
                 {isExpanded && renderContext(f)}
               </li>

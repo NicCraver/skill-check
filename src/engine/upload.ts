@@ -1,4 +1,4 @@
-import JSZip from 'jszip';
+import type JSZip from 'jszip';
 import { MAX_FILE, SKIP_DIRS, readFrontmatter, runScan } from './scanner.ts';
 import type { ScanReport, SkillCandidate, VirtualEntry } from './types.ts';
 
@@ -111,7 +111,9 @@ export async function inspectZipFile(
   onProgress?: (msg: string) => void
 ): Promise<LocalInspectOutcome> {
   onProgress?.(`正在本地解压 ${file.name}…`);
-  const zip = await JSZip.loadAsync(file);
+  // 只有上传 ZIP 才需要，按需加载以免拖慢首屏
+  const { default: Zip } = await import('jszip');
+  const zip = await Zip.loadAsync(file);
 
   const rawFiles: { path: string; obj: JSZip.JSZipObject }[] = [];
   zip.forEach((relPath, obj) => {
