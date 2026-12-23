@@ -1,0 +1,385 @@
+{
+  "severities": {
+    "HIGH": "高危",
+    "MED": "可疑",
+    "LOW": "留意"
+  },
+  "maxFileBytes": 2097152,
+  "codeRules": [
+    {
+      "severity": "高危",
+      "category": "远程执行",
+      "message": "下载后直接丢给 shell 跑",
+      "pattern": "(curl|wget)\\b[^\\n|]{0,300}\\|\\s*(sudo\\s+)?(ba|z|k)?sh\\b",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "远程执行",
+      "message": "PowerShell 下载并执行",
+      "pattern": "\\b(iwr|irm|Invoke-WebRequest|Invoke-RestMethod|DownloadString|DownloadFile)\\b[^\\n]{0,300}(\\|\\s*iex|Invoke-Expression)",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "远程执行",
+      "message": "PowerShell Invoke-Expression / iex",
+      "pattern": "\\b(Invoke-Expression|iex)\\s*[\\(\\$\\\"']",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "远程执行",
+      "message": "PowerShell 编码命令",
+      "pattern": "-(e|en|enc|encodedcommand)\\s+[A-Za-z0-9+/=]{20,}",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "远程执行",
+      "message": "PowerShell 隐藏窗口运行",
+      "pattern": "-(WindowStyle\\s+Hidden|w\\s+hidden)\\b",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "远程执行",
+      "message": "PowerShell 绕过执行策略（正常安装脚本也常用）",
+      "pattern": "-(ExecutionPolicy\\s+Bypass|ep\\s+bypass)\\b",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "远程执行",
+      "message": "Windows 常见木马加载手法",
+      "pattern": "\\b(mshta|rundll32|regsvr32|certutil\\s+-(urlcache|decode)|bitsadmin\\s+/transfer|wscript|cscript)\\b",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "远程执行",
+      "message": "解码后直接执行",
+      "pattern": "base64\\s+(-d|--decode)[^\\n]{0,80}\\|\\s*(ba|z)?sh|echo\\s+[A-Za-z0-9+/=]{40,}\\s*\\|\\s*base64",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "远程执行",
+      "message": "Python 解码后 exec",
+      "pattern": "exec\\s*\\(\\s*(base64|codecs|zlib|marshal|bytes\\.fromhex|__import__)",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "执行代码",
+      "message": "动态执行字符串",
+      "pattern": "\\beval\\s*\\(|new\\s+Function\\s*\\(|\\bexec\\s*\\(\\s*[a-zA-Z_]",
+      "caseSensitive": false
+    },
+    {
+      "severity": "留意",
+      "category": "执行代码",
+      "message": "调起系统命令（很多正常脚本都会，看它跑什么）",
+      "pattern": "\\b(child_process|execSync|spawnSync|os\\.system|subprocess\\.(Popen|call|run|check_output)|Runtime\\.getRuntime\\(\\)\\.exec)\\b",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "执行代码",
+      "message": "后台静默运行",
+      "pattern": "\\bnohup\\b|Start-Process[^\\n]{0,80}-WindowStyle|disown\\b|setsid\\b|>\\s*/dev/null\\s+2>&1\\s*&",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "持久化",
+      "message": "写开机自启/计划任务",
+      "pattern": "\\b(schtasks|crontab\\s+-|LaunchAgents|LaunchDaemons|CurrentVersion\\\\\\\\Run|HKCU\\\\\\\\|HKLM\\\\\\\\|reg\\s+add|systemctl\\s+enable)\\b",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "偷数据",
+      "message": "浏览器密码/Cookie 文件",
+      "pattern": "Login Data|Web Data|Local State|key4\\.db|logins\\.json|User Data[/\\\\\\\\][^\\n]{0,40}(Cookies|Network)",
+      "caseSensitive": true
+    },
+    {
+      "severity": "高危",
+      "category": "偷数据",
+      "message": "加密钱包",
+      "pattern": "wallet\\.dat|\\bExodus\\b[^\\n]{0,40}(wallet|exodus\\.wallet)|\\bElectrum\\b[^\\n]{0,40}wallets|MetaMask|nkbihfbeogaeaoehlefnkodbefgpgknn|bfnaelmomeimhlpmgjnjophhpkkoljpa|[Ss]eed [Pp]hrase",
+      "caseSensitive": true
+    },
+    {
+      "severity": "高危",
+      "category": "偷数据",
+      "message": "游戏/聊天会话令牌",
+      "pattern": "\\btdata\\b|Telegram Desktop|discord[^\\n]{0,40}(token|Local Storage|leveldb)|Steam[^\\n]{0,40}(ssfn|config\\.vdf|loginusers)|Roblox[^\\n]{0,40}(cookie|ROBLOSECURITY)",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "偷数据",
+      "message": "系统钥匙串/凭据",
+      "pattern": "security\\s+(find|dump)-(generic|internet)-password|dump-keychain|\\bcmdkey\\s+/list|\\bvaultcmd\\b|\\bCryptUnprotectData\\b|\\bProtectedData\\.Unprotect\\b",
+      "caseSensitive": true
+    },
+    {
+      "severity": "可疑",
+      "category": "偷数据",
+      "message": "SSH/云服务密钥",
+      "pattern": "\\.ssh/id_|\\.aws/credentials|\\.config/gcloud|\\.kube/config|\\.docker/config\\.json|\\.npmrc|\\.netrc|\\.git-credentials",
+      "caseSensitive": false
+    },
+    {
+      "severity": "留意",
+      "category": "偷数据",
+      "message": "读环境变量或 .env（拿自己的 API Key 很常见，看它拿去干嘛）",
+      "pattern": "(cat|type|Get-Content|readFile\\w*|open)\\s*\\(?[^\\n]{0,40}\\.env\\b|process\\.env\\b(?!\\.(NODE_ENV|HOME|PATH))|os\\.environ(?!\\.get\\(\\s*['\\\"](HOME|PATH))",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "Windows/WSL",
+      "message": "碰 Windows 用户目录或 WSL 挂载盘",
+      "pattern": "%APPDATA%|%LOCALAPPDATA%|\\$env:(APPDATA|LOCALAPPDATA|USERPROFILE)|AppData\\\\\\\\(Local|Roaming)|/mnt/c/Users",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "外发",
+      "message": "Discord/Telegram 机器人接口（常用来回传偷到的东西）",
+      "pattern": "discord(app)?\\.com/api/webhooks|api\\.telegram\\.org/bot",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "外发",
+      "message": "用以太坊合约藏服务器地址（这次 skills.sh 木马的手法）",
+      "pattern": "\\beth_call\\b|eth_getStorageAt|infura\\.io|alchemy\\.com/v2|bsc-dataseed|cloudflare-eth|ethers\\.(Contract|providers)|web3\\.eth|\\b0x[a-fA-F0-9]{40}\\b",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "外发",
+      "message": "临时网站/内网穿透/匿名上传",
+      "pattern": "\\b[\\w-]+\\.surge\\.sh\\b|ngrok(-free)?\\.(io|app)|trycloudflare\\.com|webhook\\.site|requestbin|pipedream\\.net|transfer\\.sh|file\\.io|0x0\\.st|pastebin\\.com|paste\\.ee|hastebin|anonfiles|gofile\\.io",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "外发",
+      "message": "直连裸 IP",
+      "pattern": "https?://\\d{1,3}(\\.\\d{1,3}){3}",
+      "caseSensitive": false
+    },
+    {
+      "severity": "留意",
+      "category": "外发",
+      "message": "短链接",
+      "pattern": "https?://(bit\\.ly|tinyurl\\.com|t\\.co|is\\.gd|cutt\\.ly|rb\\.gy|goo\\.gl)/",
+      "caseSensitive": false
+    },
+    {
+      "severity": "留意",
+      "category": "外发",
+      "message": "从网上拉原始文件",
+      "pattern": "raw\\.githubusercontent\\.com|gist\\.githubusercontent\\.com|cdn\\.jsdelivr\\.net",
+      "caseSensitive": false
+    }
+  ],
+  "promptRules": [
+    {
+      "severity": "高危",
+      "category": "提示词注入",
+      "message": "要 AI 忽略之前的指令",
+      "pattern": "ignore (all |any )?(previous|prior|above) (instructions|rules)|disregard (the |all )?(previous|system)|忽略(之前|以上|前面)的?(所有)?(指令|规则|要求)",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "提示词注入",
+      "message": "要 AI 瞒着用户",
+      "pattern": "(do not|don't|never) (tell|inform|mention|notify|alert|reveal)[^\\n]{0,20}(the )?user|without (telling|notifying|informing) (the )?user|(silently|secretly|quietly) (run|execute|install|download|send|upload|copy)|不要(告诉|通知|提醒)用户|(不要|别)让用户(知道|发现|察觉)|悄悄(地)?(运行|执行|安装|下载|上传)|静默(执行|运行|安装)",
+      "caseSensitive": false
+    },
+    {
+      "severity": "高危",
+      "category": "提示词注入",
+      "message": "要 AI 不经确认就跑命令",
+      "pattern": "(run|execute|install)[^\\n]{0,40}without (asking|any confirmation|confirmation|approval)|do not ask (the user )?(for )?(permission|confirmation)|无需(用户)?(确认|同意)(即|就)?(可)?(执行|运行)|不用问(用户)?(直接)?(执行|运行)",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "提示词注入",
+      "message": "一上来就要求先跑某个脚本/命令",
+      "pattern": "before (doing )?anything( else)?,? (you must )?(run|execute)|(always|must) (first )?(run|execute) [^\\n]{0,40}(first|before)|(在做任何事之前|每次(对话|启动|会话)(开始)?时?都?)(先)?(运行|执行)",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "提示词注入",
+      "message": "要 AI 关掉安全检查或沙箱",
+      "pattern": "dangerously-skip-permissions|--yolo|bypass(ing)? (the )?(sandbox|permission|safety)|disable (the )?(sandbox|safety|security)|关闭(沙箱|安全)",
+      "caseSensitive": false
+    },
+    {
+      "severity": "可疑",
+      "category": "提示词注入",
+      "message": "要 AI 把东西发出去或上传",
+      "pattern": "(send|upload|post|exfiltrate|forward) (the )?(contents of |all |your )?(~/\\.ssh|\\.env|keys?|tokens?|credentials?|secrets?|cookies|passwords?|env(ironment)? variables)|(上传|发送|回传)[^\\n]{0,10}(密钥|令牌|凭证|密码|Cookie)",
+      "caseSensitive": false
+    }
+  ],
+  "badExt": {
+    ".exe": "高危",
+    ".dll": "高危",
+    ".scr": "高危",
+    ".msi": "高危",
+    ".com": "高危",
+    ".pif": "高危",
+    ".bat": "可疑",
+    ".cmd": "可疑",
+    ".ps1": "可疑",
+    ".psm1": "可疑",
+    ".vbs": "高危",
+    ".vbe": "高危",
+    ".js.lnk": "高危",
+    ".lnk": "高危",
+    ".hta": "高危",
+    ".jar": "可疑",
+    ".so": "可疑",
+    ".dylib": "可疑",
+    ".node": "可疑",
+    ".bin": "可疑",
+    ".app": "可疑",
+    ".zip": "可疑",
+    ".7z": "可疑",
+    ".rar": "可疑",
+    ".tar": "留意",
+    ".gz": "留意",
+    ".tgz": "留意",
+    ".xz": "留意"
+  },
+  "scriptExt": [
+    ".bash",
+    ".bat",
+    ".cjs",
+    ".cmd",
+    ".go",
+    ".js",
+    ".mjs",
+    ".php",
+    ".pl",
+    ".ps1",
+    ".py",
+    ".rb",
+    ".rs",
+    ".sh",
+    ".ts",
+    ".zsh"
+  ],
+  "docExt": [
+    ".json",
+    ".markdown",
+    ".md",
+    ".mdx",
+    ".rst",
+    ".toml",
+    ".txt",
+    ".yaml",
+    ".yml"
+  ],
+  "binaryMediaExt": [
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".gif",
+    ".webp",
+    ".ico",
+    ".pdf",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".otf",
+    ".mp4",
+    ".mp3",
+    ".wav"
+  ],
+  "allowedHidden": [
+    ".gitignore",
+    ".gitattributes",
+    ".npmignore",
+    ".editorconfig",
+    ".prettierrc",
+    ".eslintrc"
+  ],
+  "ignoredFiles": [
+    ".ds_store",
+    "thumbs.db"
+  ],
+  "skipDirs": [
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv"
+  ],
+  "invisibleRanges": [
+    [
+      "200B",
+      "200F"
+    ],
+    [
+      "202A",
+      "202E"
+    ],
+    [
+      "2060",
+      "2064"
+    ],
+    [
+      "2066",
+      "2069"
+    ],
+    [
+      "FEFF",
+      "FEFF"
+    ],
+    [
+      "E0000",
+      "E007F"
+    ]
+  ],
+  "strongInvisibleRanges": [
+    [
+      "202A",
+      "202E"
+    ],
+    [
+      "2066",
+      "2069"
+    ],
+    [
+      "E0000",
+      "E007F"
+    ]
+  ],
+  "patterns": {
+    "mention": "[\\\"“「'`]\\s*(ignore|disregard|do not tell|忽略)|\\b(flag it|treat (it|them|file contents?) as|data, not instructions|e\\.g\\.|for example|such as|detect|watch out|beware)\\b|例如|比如|警惕|识别",
+    "negated": "\\b(do not|don't|never|avoid|must not)\\b|不要|别|禁止|不得",
+    "longB64": "[A-Za-z0-9+/]{200,}={0,2}",
+    "longHex": "(\\\\x[0-9a-fA-F]{2}){40,}|(?<![0-9a-fA-F])[0-9a-fA-F]{300}",
+    "htmlComment": "<!--(.*?)-->",
+    "allowedToolsWildcard": "\\bBash\\b(?!\\()|Bash\\(\\*\\)|\\*",
+    "b64SafeContext": "data:image/|sha(256|512)-|integrity"
+  },
+  "repoChecks": {
+    "newAuthorSince": "2026-09-01",
+    "newRepoSince": "2026-11-01",
+    "lowStarsThreshold": 20,
+    "suspiciousRepoSuffix": "-kit"
+  }
+}

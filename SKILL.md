@@ -9,10 +9,12 @@ description: 装 Agent Skill 之前先体检，只下载、只读，不执行里
 
 ## 怎么用
 
-1. 先扫，不装：
+1. 先扫，不装（macOS/Linux 通常用 `python3`，Windows 通常用 `python`）：
 
    ```bash
    python3 <本 skill 目录>/scripts/skill_check.py <来源> [--skill 名字] [--keep] [--json]
+   # Windows 若没有 python3 命令，改用：
+   python <本 skill 目录>\scripts\skill_check.py <来源> [--skill 名字] [--keep] [--json]
    ```
 
    来源可以是本地文件夹、`owner/repo`、GitHub 链接（含 `/tree/分支/子目录`）、`https://skills.sh/owner/repo/skill`，或者整句 `npx skills add owner/repo --skill foo`。
@@ -35,7 +37,7 @@ description: 装 Agent Skill 之前先体检，只下载、只读，不执行里
 
 ## 规则在哪
 
-规则都在 `scripts/skill_check.py` 顶上的 `CODE_RULES`、`PROMPT_RULES`、`BAD_EXT`。误报多了就改那里，改完用 `~/.agents/skills/*` 全扫一遍看看有没有新误报。
+规则统一放在仓库根目录的 `rules.json`（Python CLI 与网页版共用这一份规则表，改一处两边同步生效）。误报多了就改那里，改完跑 `node scripts/compare.mjs` 用 `~/.agents/skills/*` 全扫一遍，确认没有新误报且 Python/JS 结果一致。
 
 ## 已知局限
 
