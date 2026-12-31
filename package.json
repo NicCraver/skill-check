@@ -5,9 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build && node scripts/prerender.mjs",
+    "build": "node scripts/build.mjs",
     "preview": "vite preview",
-    "compare": "node scripts/compare.mjs"
+    "compare": "node scripts/compare.mjs",
+    "test": "python3 -m unittest discover -s tests -t ."
   },
   "dependencies": {
     "jszip": "^3.10.1",

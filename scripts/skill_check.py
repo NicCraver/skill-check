@@ -24,6 +24,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from bisect import bisect_right
+from itertools import accumulate
 from pathlib import Path
 
 # Windows 终端默认编码常为 GBK/CP936，强制 UTF-8 避免中文和 emoji 乱码
@@ -53,18 +55,163 @@ def _compile_ranges(ranges: list[list[str]]) -> re.Pattern:
     return re.compile("[" + "".join(parts) + "]")
 
 
-def _to_rule_tuples(items: list[dict]) -> list[tuple[str, str, str, str]]:
-    out = []
-    for r in items:
-        pat = ("CS:" + r["pattern"]) if r.get("caseSensitive") else r["pattern"]
-        out.append((r["severity"], r["category"], r["message"], pat))
+# ---------- 规则（从 rules.json 加载，与网页版共用） ----------
+
+
+def _fold_case(s: str) -> str:
+    """与 re.I 等价的大小写归一化，用于预过滤。
+
+    re.I 把 İ(0130) ı(0131) 都当作 i、ſ(017F) 当作 s，而 str.lower() 不会；İ 小写后还会变成两个字符。
+    先把这三个换掉再 lower()，结果就和原串等长、行结构不变，可以安全地拿来查字面量
+    （tests/test_gates.py 对全部 Unicode 码点穷举验证过）。
+    """
+    return s.replace("\u0130", "i").replace("\u0131", "i").replace("\u017f", "s").lower()
+
+
+try:  # Python 3.11+
+    from re import _parser as _sre_parser
+except ImportError:  # Python <= 3.10
+    import sre_parse as _sre_parser  # type: ignore[no-redef]
+
+# str.splitlines() 会在这些字符处断行（\r\n 算一个）
+_LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+# 一条规则的子句里最多允许多少种组合，超过就放弃预过滤
+_MAX_CLAUSES = 64
+
+
+class _NoGate(Exception):
+    """推不出这条正则必然包含的字面量：放弃预过滤，退回逐行全扫（宁慢勿漏）。"""
+
+
+def _op_name(op) -> str:
+    return getattr(op, "__name__", None) or str(op)
+
+
+def _literal_clause(s: str, ci: bool) -> list[frozenset[str]]:
+    if not s or any(c in _LINE_BREAKS for c in s):
+        raise _NoGate
+    if ci and any(ord(c) > 127 and (c.lower() != c or c.upper() != c) for c in s):
+        # re.I 对带大小写的非 ASCII 字符（Σ/ς、Ä/ä…）的等价类和 .lower() 不一致
+        raise _NoGate
+    return [frozenset([_fold_case(s) if ci else s])]
+
+
+def _combine(acc: list[frozenset[str]], part: list[frozenset[str]]) -> list[frozenset[str]]:
+    """顺序连接：两边的必备字面量都要出现，做笛卡尔积。"""
+    out, seen = [], set()
+    for a in acc:
+        for b in part:
+            c = a | b
+            if c not in seen:
+                seen.add(c)
+                out.append(c)
+                if len(out) > _MAX_CLAUSES:
+                    raise _NoGate
     return out
 
 
-# ---------- 规则（从 rules.json 加载，与网页版共用） ----------
-# (等级, 类别, 说明, 正则)
-CODE_RULES = _to_rule_tuples(RULES["codeRules"])
-PROMPT_RULES = _to_rule_tuples(RULES["promptRules"])
+def _flatten(items):
+    """把顺序里只包着一层子序列的分组摊平，让相邻的字面量能拼起来
+    （例如 "-" 和分组里的 "e" 拼成 "-e"，锚点越具体越少误命中）。"""
+    out = []
+    for op, av in items:
+        name = _op_name(op)
+        if name in ("SUBPATTERN", "ATOMIC_GROUP"):
+            out.extend(_flatten(av[3] if name == "SUBPATTERN" else av))
+        else:
+            out.append((op, av))
+    return out
+
+
+def _req(node, ci: bool) -> list[frozenset[str]]:
+    """遍历 sre 语法树，返回子句列表：任何匹配都必须至少满足其中一个子句（子句内所有字面量同时出现）。
+
+    只认识 LITERAL / 连续字面量 / 分组 / 分支 / 重复；字符类、.、\\b、前后查找等一律视为
+    “不要求任何字面量”（更宽松，不会漏），不认识的 opcode 同样如此。
+    """
+    clauses: list[frozenset[str]] = [frozenset()]
+    items = _flatten(list(node))
+    i = 0
+    while i < len(items):
+        op, av = items[i]
+        name = _op_name(op)
+        if name.startswith("LITERAL"):
+            if name != "LITERAL" and not ci:
+                raise _NoGate  # 正则内联了 (?i…) 之类，而规则本身按大小写敏感处理
+            j = i
+            while j < len(items) and _op_name(items[j][0]).startswith("LITERAL"):
+                j += 1
+            part = _literal_clause("".join(chr(items[k][1]) for k in range(i, j)), ci)
+            i = j
+        elif name == "BRANCH":
+            part = []
+            for branch in av[1]:
+                part.extend(_req(branch, ci))
+            i += 1
+        elif name in ("MAX_REPEAT", "MIN_REPEAT", "POSSESSIVE_REPEAT"):
+            lo, _, sub = av
+            part, i = (_req(sub, ci) if lo >= 1 else [frozenset()]), i + 1
+        elif name == "IN" and len(av) == 1 and _op_name(av[0][0]) == "LITERAL":
+            part, i = _literal_clause(chr(av[0][1]), ci), i + 1
+        else:
+            part, i = [frozenset()], i + 1
+        clauses = _combine(clauses, part)
+    return clauses
+
+
+# 正则里内联了大小写标志（(?i) / (?i:…) / (?-i:…)）：局部的大小写处理和规则整体的设定可能不一致，不冒险
+_INLINE_FLAG = re.compile(r"\(\?-?[aiLmsux]")
+
+
+def _required_literals(pattern: str, ci: bool):
+    """给一条规则算预过滤子句；算不出来（或等于“什么都不要求”）就返回 None，调用方退回逐行全扫。"""
+    if _INLINE_FLAG.search(pattern):
+        return None
+    try:
+        clauses = _minimize_clauses(_req(_sre_parser.parse(pattern, 0), ci))
+    except _NoGate:
+        return None
+    except Exception:
+        return None
+    return None if not clauses or any(not c for c in clauses) else clauses
+
+
+# ASCII 首字符在真实 Skill 文本里从常见到罕见的排序（按 ~/.agents/skills 76 个 skill、约 1500 万字符统计），
+# 只决定先查哪个字面量、不影响结果；非 ASCII 一律当罕见
+_FIRST_CHAR_RANK = {c: i for i, c in enumerate([
+    ' ', 'e', 't', 'a', 'r', 'n', 's', 'i', 'o', 'd', 'l', 'c', '"', '\n', 'u', ',', 'p', 'm', '-', '.', 'h', 'f', 'g', ')',
+    '(', '`', 'b', '0', ':', 'y', '=', '/', 'v', '1', 'w', '2', '|', 'x', 'k', '3', '_', '8', '4', '*', '6', ';', '{', '}',
+    '\\', "'", '5', '7', '9', '>', '#', '[', ']', '<', '+', '\t', 'q', 'j', '&', 'z', '!', '?', '$', '@', '\r', '%', '^', '~',
+])}
+
+
+def _minimize_clauses(clauses: list[frozenset[str]]) -> tuple[tuple[str, ...], ...]:
+    """先去掉被别的子句包含的子句，再在子句内去掉是其他字面量子串的字面量；
+    剩下的按首字符从罕见到常见排（先查最不容易出现的），相同则长的在前。"""
+    kept_clauses: list[frozenset[str]] = []
+    for c in sorted(set(clauses), key=lambda c: (len(c), sorted(c))):
+        if not any(o <= c for o in kept_clauses):
+            kept_clauses.append(c)
+    out: list[tuple[str, ...]] = []
+    for c in kept_clauses:
+        kept: list[str] = []
+        for lit in sorted(c, key=lambda s: (-len(s), s)):
+            if not any(lit in k for k in kept):
+                kept.append(lit)
+        kept.sort(key=lambda s: (-_FIRST_CHAR_RANK.get(s[0], 999), -len(s)))
+        out.append(tuple(kept))
+    return tuple(out)
+
+
+def _compile_rule(r: dict) -> tuple:
+    """(等级, 类别, 说明, 正则, 子句或 None, 是否忽略大小写)"""
+    ci = not r.get("caseSensitive")
+    rx = re.compile(r["pattern"], re.I) if ci else re.compile(r["pattern"])
+    return (r["severity"], r["category"], r["message"], rx, _required_literals(r["pattern"], ci), ci)
+
+
+CODE_RULES = [_compile_rule(r) for r in RULES["codeRules"]]
+PROMPT_RULES = [_compile_rule(r) for r in RULES["promptRules"]]
 
 BAD_EXT = RULES["badExt"]
 SCRIPT_EXT = set(RULES["scriptExt"])
@@ -75,6 +222,10 @@ IGNORED_FILES = set(RULES["ignoredFiles"])
 SKIP_DIRS = set(RULES["skipDirs"])
 
 INVISIBLE = _compile_ranges(RULES["invisibleRanges"])
+# 所有隐形字符都在非 ASCII 区，纯 ASCII 文本不可能有；非 ASCII 文本再用集合判一次，几乎都走不到逐行正则
+INVISIBLE_CHARS = frozenset(
+    chr(cp) for start_hex, end_hex in RULES["invisibleRanges"] for cp in range(int(start_hex, 16), int(end_hex, 16) + 1)
+)
 # 双向控制符和 Unicode 标签字符几乎只用来藏字；零宽空格偶尔是复制粘贴带进来的
 STRONG_INVISIBLE = _compile_ranges(RULES["strongInvisibleRanges"])
 # 提到攻击手法是为了提醒 AI 提防（加引号、说 flag/当数据/例如）
@@ -85,6 +236,10 @@ LONG_HEX = re.compile(RULES["patterns"]["longHex"])
 HTML_COMMENT = re.compile(RULES["patterns"]["htmlComment"], re.S)
 ALLOWED_TOOLS_WILDCARD = re.compile(RULES["patterns"]["allowedToolsWildcard"])
 B64_SAFE_CONTEXT = re.compile(RULES["patterns"]["b64SafeContext"])
+# 长 base64 串的必要条件预筛：把 base64 字母表映射成 b"x"、其他字节映射成 b" "，找连续 200 个 x
+_B64_ALPHABET = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+_B64_TABLE = bytes(0x78 if b in _B64_ALPHABET else 0x20 for b in range(256))  # x / 空格
+_B64_RUN = b"x" * 200
 MAX_FILE = RULES["maxFileBytes"]
 REPO_CHECKS = RULES["repoChecks"]
 
@@ -256,30 +411,40 @@ def scan(target: Path, root: Path):
 def scan_text(text: str, rel: str, name: str):
     out = []
     # 超长行只看前 5000 字符，免得正则卡死
-    lines = [ln[:5000] for ln in text.splitlines()]
+    raw_lines = text.splitlines()
+    # 短行切片返回自身，不会复制；只有真有超长行时才逐行切
+    lines = raw_lines if max(map(len, raw_lines), default=0) <= 5000 else [ln[:5000] for ln in raw_lines]
     suffix = Path(name).suffix
     is_doc = suffix in DOC_EXT or name == "skill.md"
-    # 隐形字符
-    for i, ln in enumerate(lines, 1):
-        hits = INVISIBLE.findall(ln)
-        if hits:
-            codes = ",".join(sorted({f"U+{ord(c):04X}" for c in hits}))
-            sev = HIGH if (is_doc and STRONG_INVISIBLE.search(ln)) else MED
-            out.append(finding(sev, "隐藏内容", f"有看不见的字符（{codes}），可能藏了给 AI 看的指令", rel, i, ln.encode("unicode_escape").decode()[:160]))
-            break
-    # 长编码串 / 超长行
-    for i, ln in enumerate(lines, 1):
-        if LONG_B64.search(ln) and not B64_SAFE_CONTEXT.search(ln):
-            out.append(finding(MED, "混淆", "很长的 base64 串，可能藏了代码", rel, i, ln[:120]))
-            break
-    for i, ln in enumerate(lines, 1):
-        if LONG_HEX.search(ln):
-            out.append(finding(MED, "混淆", "很长的十六进制串", rel, i, ln[:120]))
-            break
-    if suffix in SCRIPT_EXT and any(len(ln) > 2000 for ln in text.splitlines()) and not name.endswith(".min.js"):
+    # 隐形字符（先做一次几乎零成本的必要条件判断，下面的逐行循环只有真有隐形字符时才跑）
+    chars = None  # 文件里出现过的字符，非 ASCII 文本才需要算
+    if not text.isascii():
+        chars = set(text)
+        if not chars.isdisjoint(INVISIBLE_CHARS):
+            for i, ln in enumerate(lines, 1):
+                hits = INVISIBLE.findall(ln)
+                if hits:
+                    codes = ",".join(sorted({f"U+{ord(c):04X}" for c in hits}))
+                    sev = HIGH if (is_doc and STRONG_INVISIBLE.search(ln)) else MED
+                    out.append(finding(sev, "隐藏内容", f"有看不见的字符（{codes}），可能藏了给 AI 看的指令", rel, i, ln.encode("unicode_escape").decode()[:160]))
+                    break
+    # 长编码串 / 超长行。连续 200 个 base64 字符用一次字节翻译 + 子串查找做预筛；
+    # 十六进制串要么以 "\x" 开头，要么是 300 个连续十六进制字符（那也是一段 200+ 的 base64 串）
+    long_b64_possible = _B64_RUN in text.encode("utf-8", errors="replace").translate(_B64_TABLE)
+    if long_b64_possible:
+        for i, ln in enumerate(lines, 1):
+            if LONG_B64.search(ln) and not B64_SAFE_CONTEXT.search(ln):
+                out.append(finding(MED, "混淆", "很长的 base64 串，可能藏了代码", rel, i, ln[:120]))
+                break
+    if "\\x" in text or long_b64_possible:
+        for i, ln in enumerate(lines, 1):
+            if LONG_HEX.search(ln):
+                out.append(finding(MED, "混淆", "很长的十六进制串", rel, i, ln[:120]))
+                break
+    if suffix in SCRIPT_EXT and max(map(len, raw_lines), default=0) > 2000 and not name.endswith(".min.js"):
         out.append(finding(MED, "混淆", "脚本里有超过 2000 字符的一行，像被压缩/混淆过", rel))
     # Markdown 注释里藏话
-    if is_doc:
+    if is_doc and "<!--" in text:
         # 代码块里的注释是示例（比如 Vue 模板），先洗掉，行号不变
         prose = re.sub(r"```.*?```", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
         for m in HTML_COMMENT.finditer(prose):
@@ -289,10 +454,22 @@ def scan_text(text: str, rel: str, name: str):
                 out.append(finding(MED, "隐藏内容", "Markdown 注释里有一段话（渲染出来看不到，AI 能看到）", rel, ln, body[:160]))
     rules = CODE_RULES + (PROMPT_RULES if is_doc else [])
     is_script = suffix in SCRIPT_EXT
-    for sev, cat, msg, pat in rules:
-        rx = re.compile(pat[3:]) if pat.startswith("CS:") else re.compile(pat, re.I)
+    # 规则预过滤：每条规则只跑“可能命中的行”。忽略大小写的规则在归一化后的文本上查字面量，
+    # 归一化若不保长（理论上不会）就放弃预过滤，退回逐行全扫
+    folded = _fold_case(text)
+    if len(folded) != len(text):
+        folded = None
+    gate = None  # 预过滤用的逐文件缓存：字符集、字面量是否出现、锚点出现的行
+    for sev, cat, msg, rx, clauses, ci in rules:
+        if clauses is None or folded is None:
+            cand_lines = range(1, len(lines) + 1)
+        else:
+            if gate is None:
+                gate = _Gate(text, folded, raw_lines, chars if chars is not None else set(text))
+            cand_lines = gate.candidate_lines(clauses, ci)
         hit = None
-        for i, ln in enumerate(lines, 1):
+        for i in cand_lines:
+            ln = lines[i - 1]
             if rx.search(ln):
                 if cat == "提示词注入" and msg.startswith("要 AI 不经确认") and NEGATED.search(ln):
                     continue  # “别不问就装”是正经提醒
@@ -317,6 +494,85 @@ def scan_text(text: str, rel: str, name: str):
             s = LOW
         out.append(finding(s, cat, msg + ("（像是在举例或写在注释里）" if comment else ""), rel, i, ln))
     return out
+
+
+class _Gate:
+    """一个文件上的规则预过滤状态（字符集、字面量出现情况、锚点所在行），跨规则共用缓存。"""
+
+    def __init__(self, text: str, folded: str, raw_lines: list[str], chars: set):
+        self.text = text
+        self.folded = folded
+        self.n = len(raw_lines)
+        # 每行起始偏移。分隔符几乎都是单字符，可以用 accumulate 一次算完；有 \\r（可能组成 \\r\\n）才退回逐行算
+        cum = list(accumulate(map(len, raw_lines), initial=0))
+        seps = len(text) - cum[-1]
+        if "\r" not in text and seps in (self.n, self.n - 1):
+            self.starts = [c + i for i, c in enumerate(cum[:-1])]
+        else:
+            starts, pos = [], 0
+            for ln in raw_lines:
+                starts.append(pos)
+                pos += len(ln)
+                if pos < len(text):
+                    pos += 2 if text[pos:pos + 2] == "\r\n" else 1
+            self.starts = starts
+        self.lens = list(map(len, raw_lines))
+        self.chars = (chars, {_fold_case(c) for c in chars})  # [原文, 归一化] 各自出现过的字符
+        self.present = ({}, {})  # 字面量是否出现在文件里
+        self.anchor_lines = ({}, {})  # 锚点字面量 -> 出现它的行号集合；[原文, 归一化] 分开缓存
+
+    def candidate_lines(self, clauses, ci: bool):
+        """返回可能命中这条规则的（从 1 起）行号，升序；没返回的行这条规则一定不会命中。
+
+        clauses 是 _required_literals 推出的子句：匹配行必须至少含有一个子句的全部字面量。
+        先用字符集排除、再在全文里确认子句的字面量都在（都是 C 速度，结果跨规则缓存），
+        然后用 find + 二分把锚点出现的位置定位到行，同一子句的其他字面量也要出现在同一行才算候选。
+        """
+        slot = 1 if ci else 0
+        hay = self.folded if ci else self.text
+        chars = self.chars[slot]
+        seen_lit = self.present[slot]
+        hit_lines: set[int] = set()
+        for clause in clauses:
+            if not self._all_present(clause, slot, hay, chars, seen_lit):
+                continue
+            for i in self._anchor_lines(clause[0], hay, slot):
+                if i not in hit_lines:
+                    s, e = self.starts[i], self.starts[i] + self.lens[i]
+                    if all(hay.find(lit, s, e) != -1 for lit in clause[1:]):
+                        hit_lines.add(i)
+                        if len(hit_lines) * 3 > self.n * 2:
+                            return range(1, self.n + 1)  # 大部分行都是候选，不如直接逐行扫
+        return sorted(i + 1 for i in hit_lines)
+
+    def _all_present(self, clause, slot: int, hay: str, chars: set, seen_lit: dict) -> bool:
+        for lit in clause:
+            if lit in seen_lit:
+                if not seen_lit[lit]:
+                    return False
+                continue
+            if not all(c in chars for c in lit):  # 含文件里没有的字符的字面量不可能出现，不用扫全文
+                seen_lit[lit] = False
+                return False
+            seen_lit[lit] = lit in hay
+            if not seen_lit[lit]:
+                return False
+        return True
+
+    def _anchor_lines(self, anchor: str, hay: str, slot: int) -> set:
+        lines = self.anchor_lines[slot].get(anchor)
+        if lines is None:
+            lines = set()
+            find, starts = hay.find, self.starts
+            p, seen = find(anchor), 0
+            while p != -1:
+                lines.add(bisect_right(starts, p) - 1)
+                seen += 1
+                if seen > self.n * 8:
+                    return set(range(self.n))  # 锚点太常见，收集的成本已经超过全扫
+                p = find(anchor, p + 1)
+            self.anchor_lines[slot][anchor] = lines
+        return lines
 
 
 def frontmatter_checks(target: Path, root: Path):

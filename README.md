@@ -35,9 +35,21 @@
 ```bash
 npm install
 npm run dev      # 本地开发预览（默认 http://localhost:5173）
-npm run build    # 构建纯静态产物到 dist/（可直接部署到 Cloudflare Pages）
+npm run build    # 类型检查 + 打包 + 预渲染首屏到 dist/（可直接部署到 Cloudflare Pages；tsc 与 vite 并行跑）
 npm run preview  # 预览 dist/ 静态构建结果
 ```
+
+### 测试与 CI
+
+```bash
+python3 -m unittest discover -s tests -t . -v   # 或 npm test
+```
+
+- `tests/fixtures.py`：300 多个手写用例，覆盖全部 32 条规则的正例/反例、注释与文档降级、大小写折叠（含 İ/ı/ſ 这类混淆写法）、隐形字符、长编码串、CRLF / Unicode 行分隔符与 5000 字符截断。
+- `tests/reference_scanner.py`：改动前（逐行全扫）的扫描器原样冻结，作为行为预言机；`test_scanner.py` 断言新版在所有用例和数千个随机变异体上与它逐条一致，`test_gates.py` 对全部 Unicode 码点穷举验证预过滤的大小写归一化，并用语法树生成每个分支/可选组合的匹配串证明预过滤不会排除任何正则真正命中的行。
+- `tests/test_js_parity.py`：用网页版引擎跑同一批用例和 5 个内置样本，核对与 Python 版逐条一致（需要 Node ≥ 22.18）。
+- `SKILL_CHECK_CORPUS_DIR=/path/to/skills python3 -m unittest tests.test_corpus_parity`：可选，对一个目录下的全部 skill 做整流程新旧对照（旧版较慢，27 MB 约 30 秒）。
+- GitHub Actions（`.github/workflows/ci.yml`）：PR 和 main 推送时在 Python 3.9–3.14 上跑 CLI 测试，并用 Node 24 构建 + 跑 Python↔JS 一致性。
 
 ---
 
@@ -73,6 +85,8 @@ Windows 专项兼容处理：
 - 启动时强制将 `stdout` / `stderr` 重设为 UTF-8，避免中文和 emoji 乱码。
 - `git clone` 禁用 hooks 时使用跨平台空临时目录，而非仅类 Unix 可用的 `/dev/null`。
 
+速度：规则先用从正则语法树推出的「必然出现的字面量」做预过滤（字符集 → 全文查找 → 定位到行），每条正则只跑在可能命中的行上，推不出字面量的规则自动退回逐行全扫。120 个 skill / 27 MB 的基准样本上比逐行全扫快约 17 倍（21.8s → 1.3s），检出结果逐条一致（见 `tests/`）。
+
 ---
 
 ## ⚠️ 拿它扫它自己会报一堆高危（正常现象）
@@ -101,7 +115,8 @@ Windows 专项兼容处理：
 ## 规则维护与一致性对照
 
 - 规则统一维护在 [`rules.json`](./rules.json)。
-- 修改规则后，可运行对照脚本同时用 Python 版和 JS 引擎扫描本机 `~/.agents/skills/*` 下所有已安装 Skill，核对结论与每一条检出是否 100% 一致：
+- 修改规则后，CI 会自动跑 `tests/` 下的确定性套件（每个用例都钉死了期望检出）。如果是有意改变检出行为，同步更新 `tests/fixtures.py` 的期望值和 `tests/reference_scanner.py`（冻结的旧版预言机），并在 PR 里说明。
+- 想用本机已安装的 Skill 做对照（需要本机有 `~/.agents/skills`，CI 上不跑），可运行对照脚本同时用 Python 版和 JS 引擎扫描所有已安装 Skill，核对结论与每一条检出是否 100% 一致：
 
 ```bash
 npm run compare
