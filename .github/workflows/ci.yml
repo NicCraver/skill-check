@@ -1,0 +1,70 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# 同一个 PR / 分支上新一次推送到来时取消还在跑的旧一次，不浪费额度
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    name: CLI tests · Python ${{ matrix.python-version }}
+    # ubuntu-latest 现在是 26.04，actions 的 Python 清单里 3.9 只到 24.04，所以 3.9 固定在 24.04 上跑
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    env:
+      SKILL_CHECK_SKIP_JS_PARITY: '1'  # 矩阵机器自带的 Node 版本不定；Python↔JS 一致性由下面的 web job 在 Node 24 上跑
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python-version: '3.9'
+            os: ubuntu-24.04
+          - python-version: '3.10'
+            os: ubuntu-latest
+          - python-version: '3.11'
+            os: ubuntu-latest
+          - python-version: '3.12'
+            os: ubuntu-latest
+          - python-version: '3.13'
+            os: ubuntu-latest
+          - python-version: '3.14'
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # CLI 只用标准库，不需要 pip 缓存
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: unittest（规则敏感度 + 与冻结旧版逐条一致 + 预过滤穷举证明）
+        run: python -m unittest discover -s tests -t . -v
+
+  web:
+    name: Web build + Python↔JS 一致性
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: npm ci
+      - name: 类型检查 + 打包 + 预渲染（tsc 与 vite 并行）
+        run: npm run build
+      - name: 用网页版引擎跑同一批用例，核对与 Python 版逐条一致
+        run: python -m unittest tests.test_js_parity -v
